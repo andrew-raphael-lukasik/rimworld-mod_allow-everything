@@ -14,6 +14,7 @@ namespace AllowEverything
         TickManager _tickManager = null;
         HashSet<Thing> _allowedAlready;// list items that were allowed already so we don't do that again
         HashSet<Thing> _notifiedAlready;// list items that were notified already so we don't do that again
+        HashSet<Thing> _seenAllowed;// in-memory set of items previously seen as allowed so first manual forbid is respected
 
         public AllowEverythingMapComponent(Map map)
             : base(map)
@@ -23,6 +24,7 @@ namespace AllowEverything
                 .GetSettings<AllowEverythingModSettings>();
             _allowedAlready = new HashSet<Thing>();
             _notifiedAlready = new HashSet<Thing>();
+            _seenAllowed = new HashSet<Thing>();
             _tickManager = Find.TickManager;
         }
 
@@ -67,7 +69,9 @@ namespace AllowEverything
             Func<T, ThingDef> getDef,
             Action<T> allowAction,
             Action<T> notifyAction,
-            HashSet<string> excludedThingDefs = null) where T : class
+            HashSet<string> excludedThingDefs = null,
+            HashSet<T> seenAllowed = null,
+            Func<T, bool> isForbidden = null) where T : class
         {
             bool allowEnabled = allowByCategory.Count > 0;
             bool notifyEnabled = notifyByCategory.Count > 0;
@@ -77,11 +81,29 @@ namespace AllowEverything
             // Prune items that were destroyed or picked up/equipped so re-dropped items can be auto-allowed again
             allowedAlready.RemoveWhere(shouldPrune);
             notifiedAlready.RemoveWhere(shouldPrune);
+            seenAllowed?.RemoveWhere(shouldPrune);
 
             for (int i = 0; i < items.Count; i++)
             {
                 T item = items[i];
-                if (item != null && shouldConsider(item))
+                if (item == null)
+                    continue;
+
+                if (seenAllowed != null && isForbidden != null)
+                {
+                    if (!isForbidden(item))
+                    {
+                        seenAllowed.Add(item);
+                        continue;
+                    }
+                    if (seenAllowed.Remove(item))
+                    {
+                        allowedAlready.Add(item);
+                        continue;
+                    }
+                }
+
+                if (shouldConsider(item))
                 {
                     ThingDef def = getDef(item);
                     if (IsExcludedThingDef(def, excludedThingDefs))
@@ -163,7 +185,9 @@ namespace AllowEverything
                 getDef: thing => thing.def,
                 allowAction: thing => thing.SetForbidden(value: false, warnOnFail: false),
                 notifyAction: thing => Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent),
-                excludedThingDefs: _settings.excludedThingDefs
+                excludedThingDefs: _settings.excludedThingDefs,
+                seenAllowed: _seenAllowed,
+                isForbidden: thing => thing.IsForbidden(playerFaction)
             );
 
             if (_settings.allowBlueprints)
@@ -190,6 +214,7 @@ namespace AllowEverything
             Scribe_Collections.Look(ref _notifiedAlready, false, nameof(_notifiedAlready), LookMode.Reference);
             if (_allowedAlready == null) _allowedAlready = new HashSet<Thing>();
             if (_notifiedAlready == null) _notifiedAlready = new HashSet<Thing>();
+            if (_seenAllowed == null) _seenAllowed = new HashSet<Thing>();
             base.ExposeData();
         }
 

@@ -332,6 +332,63 @@ namespace AllowEverything.Tests
 		}
 
 		[Fact]
+		public void ProcessThings_PreviouslyAllowedItemManuallyForbidden_RespectedOnFirstClickWithoutBreakingDroppedWeapons()
+		{
+			var (_, _, weaponsMelee, _, foodRaw) = CreateCategoryTree();
+			var medsDef = new ThingDef { defName = "MedicineUltratech", thingCategories = new List<ThingCategoryDef> { foodRaw } };
+			var swordDef = new ThingDef { defName = "MeleeWeapon_MonoSword", thingCategories = new List<ThingCategoryDef> { weaponsMelee } };
+
+			var meds = new FakeThing { Def = medsDef, Spawned = true, Forbidden = false };
+			var sword = new FakeThing { Def = swordDef, Spawned = true, Forbidden = true };
+			var allowedAlready = new HashSet<FakeThing>();
+			var notifiedAlready = new HashSet<FakeThing>();
+			var seenAllowed = new HashSet<FakeThing>();
+			var allowCats = new HashSet<string> { "Root" };
+			var notifyCats = new HashSet<string>();
+
+			void RunCycle(params FakeThing[] spawned)
+			{
+				AllowEverythingMapComponent.ProcessThings(
+					items: spawned,
+					allowedAlready: allowedAlready,
+					notifiedAlready: notifiedAlready,
+					allowByCategory: allowCats,
+					notifyByCategory: notifyCats,
+					shouldPrune: t => !t.Spawned || t.Destroyed,
+					shouldConsider: t => t.Forbidden,
+					getDef: t => t.Def,
+					allowAction: t => t.Forbidden = false,
+					notifyAction: _ => { },
+					seenAllowed: seenAllowed,
+					isForbidden: t => t.Forbidden
+				);
+			}
+
+			// Cycle 1: meds are allowed (recorded in seenAllowed); freshly dropped sword is allowed by mod
+			RunCycle(meds, sword);
+			Assert.Contains(meds, seenAllowed);
+			Assert.False(sword.Forbidden);
+
+			// Player manually forbids meds ONCE; colonist picks up sword (Spawned=false)
+			meds.Forbidden = true;
+			sword.Spawned = false;
+
+			// Cycle 2: meds stay forbidden on the very first click; sword pruned from tracking
+			RunCycle(meds);
+			Assert.True(meds.Forbidden);
+			Assert.Contains(meds, allowedAlready);
+			Assert.DoesNotContain(sword, allowedAlready);
+			Assert.DoesNotContain(sword, seenAllowed);
+
+			// Colonist drops sword again forbidden -> sword IS auto-allowed, meds STAY forbidden!
+			sword.Spawned = true;
+			sword.Forbidden = true;
+			RunCycle(meds, sword);
+			Assert.True(meds.Forbidden);
+			Assert.False(sword.Forbidden);
+		}
+
+		[Fact]
 		public void AdvanceTick_FiresExactlyEveryDelayTicksAndResets()
 		{
 			int ticks = 0;
