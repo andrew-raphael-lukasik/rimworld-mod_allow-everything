@@ -19,6 +19,15 @@ namespace AllowEverything
 
         public override string SettingsCategory() => "Allow Everything";
 
+        internal const float SettingsReservedHeight = 176f;
+        internal const float MinScrollHeight = 80f;
+
+        internal static float CalculateScrollHeight(float rectHeight)
+            => Mathf.Max(MinScrollHeight, (rectHeight - SettingsReservedHeight) * 0.5f);
+
+        internal static float CalculateContentHeight(float scrollHeight, float lineHeight, float verticalSpacing, int numCategories)
+            => Mathf.Max(scrollHeight, (lineHeight + verticalSpacing) * numCategories + 8f);
+
         public override void DoSettingsWindowContents(Rect rect)
         {
             _settings.Validate();
@@ -28,13 +37,15 @@ namespace AllowEverything
             foreach (var cat in rootCategories)
                 count_descendants(cat, ref numCategories);
 
+            float scrollHeight = CalculateScrollHeight(rect.height);
+
             var listing = new Listing_Standard();
             listing.Begin(rect);
             {
                 listing.GapLine();
-                draw_category_list(listing, $"[{_settings.allowByCategory.Count()}/{numCategories}]\tAllow By Category:", ref _scrollPositionAllow, _settings.allowByCategory);
+                draw_category_list(listing, $"[{_settings.allowByCategory.Count}/{numCategories}]\tAllow By Category:", ref _scrollPositionAllow, _settings.allowByCategory, scrollHeight);
                 listing.GapLine();
-                draw_category_list(listing, $"[{_settings.notifyByCategory.Count()}/{numCategories}]\tNotify By Category:", ref _scrollPositionNotify, _settings.notifyByCategory);
+                draw_category_list(listing, $"[{_settings.notifyByCategory.Count}/{numCategories}]\tNotify By Category:", ref _scrollPositionNotify, _settings.notifyByCategory, scrollHeight);
                 listing.GapLine();
             }
             listing.End();
@@ -43,12 +54,13 @@ namespace AllowEverything
 
 
             // local methods
-            void draw_category_list(Listing_Standard parentListing, string title, ref Vector2 scrollPosition, HashSet<string> categorySet)
+            void draw_category_list(Listing_Standard parentListing, string title, ref Vector2 scrollPosition, HashSet<string> categorySet, float listHeight)
             {
                 parentListing.Label(title);
 
-                Rect scrollViewRect = parentListing.GetRect(216f);
-                Rect viewRect = new Rect(0f, 0f, scrollViewRect.width - 16f, (Text.LineHeight + parentListing.verticalSpacing) * numCategories);
+                Rect scrollViewRect = parentListing.GetRect(listHeight);
+                float contentHeight = CalculateContentHeight(listHeight, Text.LineHeight, parentListing.verticalSpacing, numCategories);
+                Rect viewRect = new Rect(0f, 0f, scrollViewRect.width - 16f, contentHeight);
 
                 Widgets.BeginScrollView(scrollViewRect, ref scrollPosition, viewRect);
                 {
