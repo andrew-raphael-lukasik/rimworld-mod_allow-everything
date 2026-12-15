@@ -66,7 +66,8 @@ namespace AllowEverything
             Func<T, bool> shouldConsider,
             Func<T, ThingDef> getDef,
             Action<T> allowAction,
-            Action<T> notifyAction) where T : class
+            Action<T> notifyAction,
+            HashSet<string> excludedThingDefs = null) where T : class
         {
             bool allowEnabled = allowByCategory.Count > 0;
             bool notifyEnabled = notifyByCategory.Count > 0;
@@ -83,6 +84,8 @@ namespace AllowEverything
                 if (item != null && shouldConsider(item))
                 {
                     ThingDef def = getDef(item);
+                    if (IsExcludedThingDef(def, excludedThingDefs))
+                        continue;
 
                     if (allowEnabled && !allowedAlready.Contains(item) && IsCategorySet(def, allowByCategory))
                     {
@@ -97,6 +100,15 @@ namespace AllowEverything
                     }
                 }
             }
+        }
+
+        internal static bool IsExcludedThingDef(in ThingDef thingDef, in HashSet<string> excludedDefs)
+        {
+            return thingDef != null
+                && excludedDefs != null
+                && excludedDefs.Count > 0
+                && !string.IsNullOrEmpty(thingDef.defName)
+                && excludedDefs.Contains(thingDef.defName);
         }
 
         void ScanAndAllow()
@@ -129,7 +141,8 @@ namespace AllowEverything
                 },
                 getDef: thing => thing.def,
                 allowAction: thing => thing.SetForbidden(value: false, warnOnFail: false),
-                notifyAction: thing => Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent)
+                notifyAction: thing => Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent),
+                excludedThingDefs: _settings.excludedThingDefs
             );
         }
 

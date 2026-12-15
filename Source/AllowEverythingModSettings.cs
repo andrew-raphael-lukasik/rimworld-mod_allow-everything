@@ -8,6 +8,7 @@ namespace AllowEverything
     public class AllowEverythingModSettings : ModSettings
     {
         public HashSet<string> allowByCategory, notifyByCategory;
+        public HashSet<string> excludedThingDefs;
 
         public override void ExposeData()
         {
@@ -15,6 +16,7 @@ namespace AllowEverything
 
             Scribe_Collections.Look(ref allowByCategory, nameof(allowByCategory), LookMode.Value);
             Scribe_Collections.Look(ref notifyByCategory, nameof(notifyByCategory), LookMode.Value);
+            Scribe_Collections.Look(ref excludedThingDefs, nameof(excludedThingDefs), LookMode.Value);
 
             Validate();
 
@@ -38,6 +40,9 @@ namespace AllowEverything
 
             if (notifyByCategory == null)
                 notifyByCategory = new HashSet<string>();
+
+            if (excludedThingDefs == null)
+                excludedThingDefs = new HashSet<string>();
         }
 
     }

@@ -249,6 +249,59 @@ namespace AllowEverything.Tests
 		}
 
 		[Fact]
+		public void ProcessThings_ExcludedThingDefBlacklist_BlocksInsectJellyWhileAllowingOtherFoods()
+		{
+			var (_, _, _, _, foodRaw) = CreateCategoryTree();
+			var jellyDef = new ThingDef { defName = "InsectJelly", label = "insect jelly", thingCategories = new List<ThingCategoryDef> { foodRaw } };
+			var berriesDef = new ThingDef { defName = "RawBerries", label = "berries", thingCategories = new List<ThingCategoryDef> { foodRaw } };
+
+			var jelly = new FakeThing { Def = jellyDef, Spawned = true, Forbidden = true };
+			var berries = new FakeThing { Def = berriesDef, Spawned = true, Forbidden = true };
+			var allowedAlready = new HashSet<FakeThing>();
+			var notifiedAlready = new HashSet<FakeThing>();
+			var allowCats = new HashSet<string> { "Foods" };
+			var notifyCats = new HashSet<string> { "Foods" };
+			var excluded = new HashSet<string> { "InsectJelly" };
+			int notifyCalls = 0;
+
+			AllowEverythingMapComponent.ProcessThings(
+				items: new[] { jelly, berries },
+				allowedAlready: allowedAlready,
+				notifiedAlready: notifiedAlready,
+				allowByCategory: allowCats,
+				notifyByCategory: notifyCats,
+				shouldPrune: t => !t.Spawned,
+				shouldConsider: t => t.Forbidden,
+				getDef: t => t.Def,
+				allowAction: t => t.Forbidden = false,
+				notifyAction: _ => notifyCalls++,
+				excludedThingDefs: excluded
+			);
+
+			Assert.True(jelly.Forbidden);
+			Assert.False(berries.Forbidden);
+			Assert.Equal(1, notifyCalls);
+			Assert.DoesNotContain(jelly, allowedAlready);
+		}
+
+		[Fact]
+		public void FilterExcludedCandidates_SearchesByLabelAndDefNameAndSortsExcludedFirst()
+		{
+			var jelly = new ThingDef { defName = "InsectJelly", label = "insect jelly", category = ThingCategory.Item, alwaysHaulable = true };
+			var berries = new ThingDef { defName = "RawBerries", label = "berries", category = ThingCategory.Item, alwaysHaulable = true };
+			var wall = new ThingDef { defName = "Wall", label = "wall", category = ThingCategory.Building, alwaysHaulable = false };
+
+			var excluded = new HashSet<string> { "InsectJelly" };
+
+			var all = AllowEverythingMod.FilterExcludedCandidates(new[] { berries, wall, jelly }, "", excluded);
+			Assert.Equal(new[] { "InsectJelly", "RawBerries" }, all.Select(d => d.defName));
+
+			var filtered = AllowEverythingMod.FilterExcludedCandidates(new[] { berries, wall, jelly }, "jelly", excluded);
+			Assert.Single(filtered);
+			Assert.Equal("InsectJelly", filtered[0].defName);
+		}
+
+		[Fact]
 		public void AdvanceTick_FiresExactlyEveryDelayTicksAndResets()
 		{
 			int ticks = 0;
