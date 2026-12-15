@@ -1,26 +1,17 @@
-﻿using System.Diagnostics;
-using System.Threading.Tasks;
-using System.Collections.Generic;
-using System.Linq;
-using System.Collections.Concurrent;
+﻿using System.Collections.Generic;
 using Verse;
 using RimWorld;
-
-using Mathf = UnityEngine.Mathf;
 
 namespace AllowEverything
 {
     public class AllowEverythingMapComponent : MapComponent
     {
-        const int k_num_ticks_delay = 1234;// jobs are scheduled once every this num of ticks
-        const int k_items_per_job = 1024;
+        const int k_num_ticks_delay = 1234;// scan runs once every this num of ticks
         int _ticks = 0;
         AllowEverythingModSettings _settings = null;
         TickManager _tickManager = null;
         HashSet<Thing> _allowedAlready;// list items that were allowed already so we don't do that again
         HashSet<Thing> _notifiedAlready;// list items that were notified already so we don't do that again
-        ConcurrentBag<Thing> _thingsToAllow;// safe-thread container to get data back from job threads
-        ConcurrentBag<Thing> _thingsToNotify;// safe-thread container to get data back from job threads
 
         public AllowEverythingMapComponent(Map map)
             : base(map)
@@ -30,74 +21,71 @@ namespace AllowEverything
                 .GetSettings<AllowEverythingModSettings>();
             _allowedAlready = new HashSet<Thing>();
             _notifiedAlready = new HashSet<Thing>();
-            _thingsToAllow = new ConcurrentBag<Thing>();
-            _thingsToNotify = new ConcurrentBag<Thing>();
             _tickManager = Find.TickManager;
         }
 
         public override void MapComponentTick()
         {
-            while (_thingsToAllow.TryTake(out Thing thing))
-            if (thing != null && !thing.Destroyed)
+            if (++_ticks >= k_num_ticks_delay)
             {
-                _allowedAlready.Add(thing);
-                thing.SetForbidden(value: false, warnOnFail: false);
+                _ticks = 0;
+                ScanAndAllow();
             }
+        }
 
-            while (_thingsToNotify.TryTake(out Thing thing))
-            if (thing != null && !thing.Destroyed)
-            {
-                _notifiedAlready.Add(thing);
-                Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent);
-            }
+        void ScanAndAllow()
+        {
+            _settings.Validate();
 
-            if (++_ticks == k_num_ticks_delay)
+            bool allowEnabled = _settings.allowByCategory.Count > 0;
+            bool notifyEnabled = _settings.notifyByCategory.Count > 0;
+            if (!allowEnabled && !notifyEnabled)
+                return;
+
+            Faction playerFaction = Faction.OfPlayer;
+            int ticksGame = _tickManager.TicksGame;
+            var haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
+
+            for (int i = 0; i < haulables.Count; i++)
             {
-                if (_settings.allowByCategory.Count() + _settings.notifyByCategory.Count() > 0)
+                Thing thing = haulables[i];
+                if (
+                        thing != null
+                    &&  !thing.Destroyed
+                    &&  thing.IsForbidden(playerFaction)
+                    &&  !thing.Fogged()
+                    &&  (!(thing is Corpse corpse) || ticksGame - corpse.timeOfDeath > k_num_ticks_delay * 2)// fixes: corpses being eaten by predators losing their allowed status
+                )
                 {
-                    var haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
-                    int numHaulablesTotal = haulables.Count;
-                    int numHaulablesLeft = numHaulablesTotal;
-                    int jobCounter = 0;
-                    for (int i = 0; i < numHaulablesTotal; i += k_items_per_job)
+                    if (allowEnabled && !_allowedAlready.Contains(thing) && IsCategorySet(thing.def, _settings.allowByCategory))
                     {
-                        var job = new SearchJob
-                        {
-                            haulables = haulables,
-                            playerFaction = Faction.OfPlayer,
-                            ticksGame = _tickManager.TicksGame,
-                            allowedAlready = _allowedAlready,
-                            notifiedAlready = _notifiedAlready,
-                            categoriesToAllow = _settings.allowByCategory,
-                            categoriesToNotify = _settings.notifyByCategory,
-                            thingsToAllow = _thingsToAllow,
-                            thingsToNotify = _thingsToNotify,
+                        _allowedAlready.Add(thing);
+                        thing.SetForbidden(value: false, warnOnFail: false);
+                    }
 
-                            startIndex = i,
-                            count = Mathf.Min(k_items_per_job, numHaulablesLeft)
-                        };
-                        Task.Run(job.Execute);
-                        jobCounter++;
-                        numHaulablesLeft -= job.count;
+                    if (notifyEnabled && !_notifiedAlready.Contains(thing) && IsCategorySet(thing.def, _settings.notifyByCategory))
+                    {
+                        _notifiedAlready.Add(thing);
+                        Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent);
                     }
                 }
-
-                _ticks = 0;
             }
         }
 
         public override void ExposeData()
         {
-            _allowedAlready.RemoveWhere((o) => o == null);
-            _notifiedAlready.RemoveWhere((o) => o == null);
+            _allowedAlready?.RemoveWhere(o => o == null || o.Destroyed);
+            _notifiedAlready?.RemoveWhere(o => o == null || o.Destroyed);
             Scribe_Collections.Look(ref _allowedAlready, false, nameof(_allowedAlready), LookMode.Reference);
             Scribe_Collections.Look(ref _notifiedAlready, false, nameof(_notifiedAlready), LookMode.Reference);
+            if (_allowedAlready == null) _allowedAlready = new HashSet<Thing>();
+            if (_notifiedAlready == null) _notifiedAlready = new HashSet<Thing>();
             base.ExposeData();
         }
 
         static bool IsCategorySet(in ThingDef thingDef, in HashSet<string> enabledDefs)
         {
-            if (thingDef.thingCategories == null) return false;
+            if (thingDef?.thingCategories == null) return false;
 
             foreach (var cat in thingDef.thingCategories)
             {
@@ -111,39 +99,6 @@ namespace AllowEverything
             }
 
             return false;
-        }
-
-        struct SearchJob
-        {
-            public List<Thing> haulables;
-            public Faction playerFaction;
-            public int ticksGame;
-            public HashSet<Thing> allowedAlready;// read only
-            public HashSet<Thing> notifiedAlready;// read only
-            public HashSet<string> categoriesToAllow;// read only
-            public HashSet<string> categoriesToNotify;// read only
-            public ConcurrentBag<Thing> thingsToAllow;
-            public ConcurrentBag<Thing> thingsToNotify;
-
-            public int startIndex, count;
-
-            public void Execute()
-            {
-                for (int i = startIndex; i < startIndex + count; i++)
-                if (
-                        (haulables[i] is Thing thing)
-                    &&  thing.IsForbidden(playerFaction)
-                    &&  !thing.Fogged()
-                    &&  (!(thing is Corpse corpse) || ticksGame - corpse.timeOfDeath > k_num_ticks_delay * 2)// fixes: corpses being eaten by predators losing it's allowed status
-                )
-                {
-                    if (IsCategorySet(thing.def, categoriesToAllow) && !allowedAlready.Contains(thing))
-                        thingsToAllow.Add(thing);
-
-                    if (IsCategorySet(thing.def, categoriesToNotify) && !notifiedAlready.Contains(thing))
-                        thingsToNotify.Add(thing);
-                }
-            }
         }
 
     }
