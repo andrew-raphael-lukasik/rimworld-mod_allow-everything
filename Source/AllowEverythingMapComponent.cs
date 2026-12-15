@@ -111,6 +111,27 @@ namespace AllowEverything
                 && excludedDefs.Contains(thingDef.defName);
         }
 
+        internal static void ProcessBlueprints<T>(
+            IReadOnlyList<T> blueprints,
+            HashSet<T> allowedAlready,
+            bool allowBlueprints,
+            Func<T, bool> shouldAllow,
+            Action<T> allowAction) where T : class
+        {
+            if (!allowBlueprints)
+                return;
+
+            for (int i = 0; i < blueprints.Count; i++)
+            {
+                T bp = blueprints[i];
+                if (bp != null && !allowedAlready.Contains(bp) && shouldAllow(bp))
+                {
+                    allowedAlready.Add(bp);
+                    allowAction(bp);
+                }
+            }
+        }
+
         void ScanAndAllow()
         {
             _settings.Validate();
@@ -144,6 +165,21 @@ namespace AllowEverything
                 notifyAction: thing => Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent),
                 excludedThingDefs: _settings.excludedThingDefs
             );
+
+            if (_settings.allowBlueprints)
+            {
+                var blueprints = map.listerThings.ThingsInGroup(ThingRequestGroup.Blueprint);
+                ProcessBlueprints(
+                    blueprints: blueprints,
+                    allowedAlready: _allowedAlready,
+                    allowBlueprints: true,
+                    shouldAllow: bp => !bp.Destroyed
+                        && bp.Faction == playerFaction
+                        && bp.IsForbidden(playerFaction)
+                        && !bp.Fogged(),
+                    allowAction: bp => bp.SetForbidden(value: false, warnOnFail: false)
+                );
+            }
         }
 
         public override void ExposeData()

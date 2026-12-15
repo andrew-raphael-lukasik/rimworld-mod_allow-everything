@@ -28,7 +28,7 @@ namespace AllowEverything
 
         public override string SettingsCategory() => "Allow Everything";
 
-        internal const float SettingsReservedHeight = 212f;
+        internal const float SettingsReservedHeight = 238f;
         internal const float MinScrollHeight = 80f;
 
         internal static float CalculateScrollHeight(float rectHeight)
@@ -85,6 +85,7 @@ namespace AllowEverything
             var listing = new Listing_Standard();
             listing.Begin(rect);
             {
+                listing.CheckboxLabeled("Auto-allow forbidden blueprints (e.g. auto-rebuild walls)", ref _settings.allowBlueprints);
                 listing.GapLine();
                 draw_category_list(listing, $"[{_settings.allowByCategory.Count}/{numCategories}]\tAllow By Category:", ref _scrollPositionAllow, _settings.allowByCategory, scrollHeight);
                 listing.GapLine();

@@ -302,6 +302,36 @@ namespace AllowEverything.Tests
 		}
 
 		[Fact]
+		public void ProcessBlueprints_AllowsForbiddenPlayerBlueprintsOnceAndRespectsToggle()
+		{
+			var wallBp = new FakeThing { Spawned = true, Forbidden = true };
+			var allowedAlready = new HashSet<FakeThing>();
+			int calls = 0;
+
+			// Disabled by default -> does nothing
+			AllowEverythingMapComponent.ProcessBlueprints(
+				new[] { wallBp }, allowedAlready, allowBlueprints: false,
+				bp => bp.Forbidden, bp => { bp.Forbidden = false; calls++; });
+			Assert.True(wallBp.Forbidden);
+			Assert.Equal(0, calls);
+
+			// Enabled -> allows forbidden rebuild blueprint once
+			AllowEverythingMapComponent.ProcessBlueprints(
+				new[] { wallBp }, allowedAlready, allowBlueprints: true,
+				bp => bp.Forbidden, bp => { bp.Forbidden = false; calls++; });
+			Assert.False(wallBp.Forbidden);
+			Assert.Equal(1, calls);
+
+			// Player manually forbids blueprint again -> stays forbidden
+			wallBp.Forbidden = true;
+			AllowEverythingMapComponent.ProcessBlueprints(
+				new[] { wallBp }, allowedAlready, allowBlueprints: true,
+				bp => bp.Forbidden, bp => { bp.Forbidden = false; calls++; });
+			Assert.True(wallBp.Forbidden);
+			Assert.Equal(1, calls);
+		}
+
+		[Fact]
 		public void AdvanceTick_FiresExactlyEveryDelayTicksAndResets()
 		{
 			int ticks = 0;

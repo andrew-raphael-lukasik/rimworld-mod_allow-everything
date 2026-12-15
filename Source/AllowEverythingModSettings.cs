@@ -9,6 +9,7 @@ namespace AllowEverything
     {
         public HashSet<string> allowByCategory, notifyByCategory;
         public HashSet<string> excludedThingDefs;
+        public bool allowBlueprints = false;
 
         public override void ExposeData()
         {
@@ -17,6 +18,7 @@ namespace AllowEverything
             Scribe_Collections.Look(ref allowByCategory, nameof(allowByCategory), LookMode.Value);
             Scribe_Collections.Look(ref notifyByCategory, nameof(notifyByCategory), LookMode.Value);
             Scribe_Collections.Look(ref excludedThingDefs, nameof(excludedThingDefs), LookMode.Value);
+            Scribe_Values.Look(ref allowBlueprints, nameof(allowBlueprints), defaultValue: false);
 
             Validate();
 
