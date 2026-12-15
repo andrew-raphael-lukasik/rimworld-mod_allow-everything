@@ -42,6 +42,10 @@ namespace AllowEverything
             if (!allowEnabled && !notifyEnabled)
                 return;
 
+            // Prune items that were destroyed or picked up/equipped so re-dropped items can be auto-allowed again
+            _allowedAlready.RemoveWhere(t => t == null || t.Destroyed || !t.Spawned);
+            _notifiedAlready.RemoveWhere(t => t == null || t.Destroyed || !t.Spawned);
+
             Faction playerFaction = Faction.OfPlayer;
             int ticksGame = _tickManager.TicksGame;
             var haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
