@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Verse;
 using RimWorld;
 
@@ -6,7 +7,8 @@ namespace AllowEverything
 {
     public class AllowEverythingMapComponent : MapComponent
     {
-        const int k_num_ticks_delay = 1234;// scan runs once every this num of ticks
+        internal const int k_num_ticks_delay = 1234;// scan runs once every this num of ticks
+        internal const int k_corpse_age_delay = k_num_ticks_delay * 2;
         int _ticks = 0;
         AllowEverythingModSettings _settings = null;
         TickManager _tickManager = null;
@@ -26,10 +28,74 @@ namespace AllowEverything
 
         public override void MapComponentTick()
         {
-            if (++_ticks >= k_num_ticks_delay)
-            {
-                _ticks = 0;
+            if (AdvanceTick(ref _ticks))
                 ScanAndAllow();
+        }
+
+        internal static bool AdvanceTick(ref int ticks)
+        {
+            if (++ticks >= k_num_ticks_delay)
+            {
+                ticks = 0;
+                return true;
+            }
+            return false;
+        }
+
+        internal static bool ShouldConsiderThing(
+            bool isDestroyed,
+            bool isForbidden,
+            bool isFogged,
+            bool isCorpse,
+            int ticksGame,
+            int timeOfDeath)
+        {
+            return !isDestroyed
+                && isForbidden
+                && !isFogged
+                && (!isCorpse || ticksGame - timeOfDeath > k_corpse_age_delay);// fixes: corpses being eaten by predators losing their allowed status
+        }
+
+        internal static void ProcessThings<T>(
+            IReadOnlyList<T> items,
+            HashSet<T> allowedAlready,
+            HashSet<T> notifiedAlready,
+            HashSet<string> allowByCategory,
+            HashSet<string> notifyByCategory,
+            Predicate<T> shouldPrune,
+            Func<T, bool> shouldConsider,
+            Func<T, ThingDef> getDef,
+            Action<T> allowAction,
+            Action<T> notifyAction) where T : class
+        {
+            bool allowEnabled = allowByCategory.Count > 0;
+            bool notifyEnabled = notifyByCategory.Count > 0;
+            if (!allowEnabled && !notifyEnabled)
+                return;
+
+            // Prune items that were destroyed or picked up/equipped so re-dropped items can be auto-allowed again
+            allowedAlready.RemoveWhere(shouldPrune);
+            notifiedAlready.RemoveWhere(shouldPrune);
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                T item = items[i];
+                if (item != null && shouldConsider(item))
+                {
+                    ThingDef def = getDef(item);
+
+                    if (allowEnabled && !allowedAlready.Contains(item) && IsCategorySet(def, allowByCategory))
+                    {
+                        allowedAlready.Add(item);
+                        allowAction(item);
+                    }
+
+                    if (notifyEnabled && !notifiedAlready.Contains(item) && IsCategorySet(def, notifyByCategory))
+                    {
+                        notifiedAlready.Add(item);
+                        notifyAction(item);
+                    }
+                }
             }
         }
 
@@ -37,43 +103,34 @@ namespace AllowEverything
         {
             _settings.Validate();
 
-            bool allowEnabled = _settings.allowByCategory.Count > 0;
-            bool notifyEnabled = _settings.notifyByCategory.Count > 0;
-            if (!allowEnabled && !notifyEnabled)
-                return;
-
-            // Prune items that were destroyed or picked up/equipped so re-dropped items can be auto-allowed again
-            _allowedAlready.RemoveWhere(t => t == null || t.Destroyed || !t.Spawned);
-            _notifiedAlready.RemoveWhere(t => t == null || t.Destroyed || !t.Spawned);
-
             Faction playerFaction = Faction.OfPlayer;
             int ticksGame = _tickManager.TicksGame;
             var haulables = map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver);
 
-            for (int i = 0; i < haulables.Count; i++)
-            {
-                Thing thing = haulables[i];
-                if (
-                        thing != null
-                    &&  !thing.Destroyed
-                    &&  thing.IsForbidden(playerFaction)
-                    &&  !thing.Fogged()
-                    &&  (!(thing is Corpse corpse) || ticksGame - corpse.timeOfDeath > k_num_ticks_delay * 2)// fixes: corpses being eaten by predators losing their allowed status
-                )
+            ProcessThings(
+                items: haulables,
+                allowedAlready: _allowedAlready,
+                notifiedAlready: _notifiedAlready,
+                allowByCategory: _settings.allowByCategory,
+                notifyByCategory: _settings.notifyByCategory,
+                shouldPrune: t => t == null || t.Destroyed || !t.Spawned,
+                shouldConsider: thing =>
                 {
-                    if (allowEnabled && !_allowedAlready.Contains(thing) && IsCategorySet(thing.def, _settings.allowByCategory))
-                    {
-                        _allowedAlready.Add(thing);
-                        thing.SetForbidden(value: false, warnOnFail: false);
-                    }
-
-                    if (notifyEnabled && !_notifiedAlready.Contains(thing) && IsCategorySet(thing.def, _settings.notifyByCategory))
-                    {
-                        _notifiedAlready.Add(thing);
-                        Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent);
-                    }
-                }
-            }
+                    bool isCorpse = thing is Corpse;
+                    int timeOfDeath = isCorpse ? ((Corpse)thing).timeOfDeath : 0;
+                    return ShouldConsiderThing(
+                        isDestroyed: thing.Destroyed,
+                        isForbidden: thing.IsForbidden(playerFaction),
+                        isFogged: thing.Fogged(),
+                        isCorpse: isCorpse,
+                        ticksGame: ticksGame,
+                        timeOfDeath: timeOfDeath
+                    );
+                },
+                getDef: thing => thing.def,
+                allowAction: thing => thing.SetForbidden(value: false, warnOnFail: false),
+                notifyAction: thing => Messages.Message(text: $"Spotted: {thing.LabelShort}", lookTargets: thing, def: MessageTypeDefOf.NeutralEvent)
+            );
         }
 
         public override void ExposeData()
@@ -87,7 +144,7 @@ namespace AllowEverything
             base.ExposeData();
         }
 
-        static bool IsCategorySet(in ThingDef thingDef, in HashSet<string> enabledDefs)
+        internal static bool IsCategorySet(in ThingDef thingDef, in HashSet<string> enabledDefs)
         {
             if (thingDef?.thingCategories == null) return false;
 
