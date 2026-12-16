@@ -1,0 +1,8 @@
+changelog:
+- 1.7 support
+- fixes: moved scanning back to main thread (fixes silent background-thread errors and Multiplayer desyncs)
+- fixes: weapons/gear dropped by colonists not being allowed again after they were picked up once before
+- fixes: "Select everything" / "Select nothing" buttons getting cut off on smaller screens
+- added searchable "Excluded Items" tab to blacklist specific items (like insect jelly) without turning off the whole category
+- added option to auto-allow forbidden player blueprints (e.g. auto-rebuild walls)
+- forbidding already-allowed items once (like meds on shelves or colonist corpses) should keep them forbidden now
