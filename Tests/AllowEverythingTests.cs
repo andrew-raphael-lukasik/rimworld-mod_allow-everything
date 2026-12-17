@@ -99,18 +99,23 @@ namespace AllowEverything.Tests
 			public bool Forbidden = true;
 			public bool Fogged = false;
 			public bool IsCorpse = false;
+			public bool IsBlueprint = false;
 			public int TimeOfDeath = 0;
 		}
 
 		[Fact]
-		public void ProcessThings_DroppedWeaponPickedUpAndReDropped_IsAllowedAgain()
+		public void ProcessPendingQueue_DroppedWeaponPickedUpAndReDropped_IsAllowedAgain()
 		{
-			// Directly tests the #1 Steam bug report: colonist picks up a previously allowed weapon,
-			// later gets hurt / panics and drops it forbidden -> mod MUST allow it again!
+			// Event-driven workflow:
+			// 1. Raider drops sword (ThingSpawned -> queued at +30 ticks) -> allowed
+			// 2. Colonist equips sword (ThingDespawned -> O(1) removal from allowedAlready & notifiedAlready)
+			// 3. Colonist gets hurt and drops sword forbidden (ThingSpawned -> queued again) -> allowed again!
 			var (_, _, weaponsMelee, _, _) = CreateCategoryTree();
 			var swordDef = new ThingDef { defName = "MeleeWeapon_MonoSword", thingCategories = new List<ThingCategoryDef> { weaponsMelee } };
 
 			var sword = new FakeThing { Def = swordDef, Spawned = true, Forbidden = true };
+			var pending = new List<PendingThing<FakeThing>>();
+			var pendingSet = new HashSet<FakeThing>();
 			var allowedAlready = new HashSet<FakeThing>();
 			var notifiedAlready = new HashSet<FakeThing>();
 			var allowCats = new HashSet<string> { "Weapons" };
@@ -118,89 +123,84 @@ namespace AllowEverything.Tests
 
 			int allowCalls = 0, notifyCalls = 0;
 
-			void RunCycle(int ticksGame, params FakeThing[] spawnedOnMap)
-			{
-				AllowEverythingMapComponent.ProcessThings(
-					items: spawnedOnMap,
-					allowedAlready: allowedAlready,
-					notifiedAlready: notifiedAlready,
-					allowByCategory: allowCats,
-					notifyByCategory: notifyCats,
-					shouldPrune: t => t == null || t.Destroyed || !t.Spawned,
-					shouldConsider: t => AllowEverythingMapComponent.ShouldConsiderThing(t.Destroyed, t.Forbidden, t.Fogged, t.IsCorpse, ticksGame, t.TimeOfDeath),
-					getDef: t => t.Def,
-					allowAction: t => { t.Forbidden = false; allowCalls++; },
-					notifyAction: t => { notifyCalls++; }
-				);
-			}
+			int RunTick(int ticksGame) => AllowEverythingMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, notifiedAlready, ticksGame,
+				allowEnabled: true, notifyEnabled: true, allowBlueprints: false,
+				isBlueprint: t => t.IsBlueprint,
+				shouldConsiderBlueprint: t => t.Forbidden,
+				shouldConsiderItem: t => AllowEverythingMapComponent.ShouldConsiderThing(t.Destroyed || !t.Spawned, t.Forbidden, t.Fogged, t.IsCorpse, ticksGame, t.TimeOfDeath),
+				matchesAllow: t => AllowEverythingMapComponent.IsCategorySet(t.Def, allowCats),
+				matchesNotify: t => AllowEverythingMapComponent.IsCategorySet(t.Def, notifyCats),
+				allowAction: t => { t.Forbidden = false; allowCalls++; },
+				notifyAction: _ => notifyCalls++);
 
-			// Cycle 1: sword dropped by raider -> allowed & notified
-			RunCycle(5000, sword);
+			// 1. Spawned at tick 5000 -> queued for 5030
+			pending.Add(new PendingThing<FakeThing>(sword, 5030));
+			pendingSet.Add(sword);
+
+			// Before readyTick: nothing processed
+			Assert.Equal(5030, RunTick(5010));
+			Assert.True(sword.Forbidden);
+
+			// At readyTick: allowed & notified
+			Assert.Equal(int.MaxValue, RunTick(5030));
 			Assert.False(sword.Forbidden);
 			Assert.Equal(1, allowCalls);
 			Assert.Equal(1, notifyCalls);
-			Assert.Contains(sword, allowedAlready);
 
-			// Colonist equips the sword -> no longer spawned on map
+			// 2. Colonist equips sword -> OnThingDespawned cleans up in O(1)
 			sword.Spawned = false;
+			allowedAlready.Remove(sword);
+			notifiedAlready.Remove(sword);
 
-			// Cycle 2: pruning cleans up unspawned sword from _allowedAlready & _notifiedAlready
-			RunCycle(6234);
-			Assert.DoesNotContain(sword, allowedAlready);
-			Assert.DoesNotContain(sword, notifiedAlready);
-
-			// Later colonist gets downed / flees and drops the sword as forbidden
+			// 3. Colonist drops sword forbidden at tick 6000 -> ThingSpawned queues for 6030 -> allowed again!
 			sword.Spawned = true;
 			sword.Forbidden = true;
+			pending.Add(new PendingThing<FakeThing>(sword, 6030));
+			pendingSet.Add(sword);
 
-			// Cycle 3: sword is auto-allowed again!
-			RunCycle(7468, sword);
+			Assert.Equal(int.MaxValue, RunTick(6030));
 			Assert.False(sword.Forbidden);
 			Assert.Equal(2, allowCalls);
 			Assert.Equal(2, notifyCalls);
 		}
 
 		[Fact]
-		public void ProcessThings_PermanentForbidOnGround_NeverReAllows()
+		public void ProcessPendingQueue_ManualForbidOnExistingItem_NeverReAllows()
 		{
 			var (_, _, _, _, foodRaw) = CreateCategoryTree();
 			var jellyDef = new ThingDef { defName = "InsectJelly", thingCategories = new List<ThingCategoryDef> { foodRaw } };
 
 			var jelly = new FakeThing { Def = jellyDef, Spawned = true, Forbidden = true };
+			var pending = new List<PendingThing<FakeThing>> { new PendingThing<FakeThing>(jelly, 5030) };
+			var pendingSet = new HashSet<FakeThing> { jelly };
 			var allowedAlready = new HashSet<FakeThing>();
 			var notifiedAlready = new HashSet<FakeThing>();
 			var allowCats = new HashSet<string> { "Foods" };
-			var notifyCats = new HashSet<string>();
-
 			int allowCalls = 0;
 
-			void RunCycle()
-			{
-				AllowEverythingMapComponent.ProcessThings(
-					items: new[] { jelly },
-					allowedAlready: allowedAlready,
-					notifiedAlready: notifiedAlready,
-					allowByCategory: allowCats,
-					notifyByCategory: notifyCats,
-					shouldPrune: t => t == null || t.Destroyed || !t.Spawned,
-					shouldConsider: t => AllowEverythingMapComponent.ShouldConsiderThing(t.Destroyed, t.Forbidden, t.Fogged, t.IsCorpse, 5000, 0),
-					getDef: t => t.Def,
-					allowAction: t => { t.Forbidden = false; allowCalls++; },
-					notifyAction: _ => { }
-				);
-			}
+			// Initial spawn processed
+			AllowEverythingMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, notifiedAlready, 5030,
+				true, false, false,
+				t => false, t => false,
+				t => t.Forbidden, t => AllowEverythingMapComponent.IsCategorySet(t.Def, allowCats), _ => false,
+				t => { t.Forbidden = false; allowCalls++; }, _ => { });
 
-			// Cycle 1: allowed
-			RunCycle();
 			Assert.False(jelly.Forbidden);
 			Assert.Equal(1, allowCalls);
+			Assert.Empty(pending);
 
-			// Player manually forbids it while it stays on the ground (Spawned == true)
+			// Player manually forbids it -> ThingSpawned does NOT fire, queue stays empty, stays forbidden forever!
 			jelly.Forbidden = true;
+			int next = AllowEverythingMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, notifiedAlready, 6000,
+				true, false, false,
+				t => false, t => false,
+				t => t.Forbidden, t => true, _ => false,
+				t => { t.Forbidden = false; allowCalls++; }, _ => { });
 
-			// Cycle 2 & 3: stays forbidden permanently!
-			RunCycle();
-			RunCycle();
+			Assert.Equal(int.MaxValue, next);
 			Assert.True(jelly.Forbidden);
 			Assert.Equal(1, allowCalls);
 		}
@@ -210,46 +210,16 @@ namespace AllowEverything.Tests
 		{
 			int delay = AllowEverythingMapComponent.k_corpse_age_delay;
 
-			// Non-corpse item: allowed immediately even at age 0
 			Assert.True(AllowEverythingMapComponent.ShouldConsiderThing(false, true, false, isCorpse: false, ticksGame: 100, timeOfDeath: 100));
-
-			// Corpse: skipped at age <= delay, allowed at age > delay
 			Assert.False(AllowEverythingMapComponent.ShouldConsiderThing(false, true, false, isCorpse: true, ticksGame: 5000, timeOfDeath: 5000 - delay));
 			Assert.True(AllowEverythingMapComponent.ShouldConsiderThing(false, true, false, isCorpse: true, ticksGame: 5000, timeOfDeath: 5000 - delay - 1));
-
-			// Destroyed, not forbidden, or fogged -> rejected
 			Assert.False(AllowEverythingMapComponent.ShouldConsiderThing(true, true, false, false, 5000, 0));
 			Assert.False(AllowEverythingMapComponent.ShouldConsiderThing(false, false, false, false, 5000, 0));
 			Assert.False(AllowEverythingMapComponent.ShouldConsiderThing(false, true, true, false, 5000, 0));
 		}
 
 		[Fact]
-		public void ProcessThings_BothCategorySetsEmpty_DoesNothingAndDoesNotPrune()
-		{
-			var dummy = new FakeThing { Spawned = false };
-			var allowedAlready = new HashSet<FakeThing> { dummy };
-			var notifiedAlready = new HashSet<FakeThing>();
-			int calls = 0;
-
-			AllowEverythingMapComponent.ProcessThings(
-				items: new[] { dummy },
-				allowedAlready: allowedAlready,
-				notifiedAlready: notifiedAlready,
-				allowByCategory: new HashSet<string>(),
-				notifyByCategory: new HashSet<string>(),
-				shouldPrune: t => !t.Spawned,
-				shouldConsider: _ => true,
-				getDef: t => t.Def,
-				allowAction: _ => calls++,
-				notifyAction: _ => calls++
-			);
-
-			Assert.Equal(0, calls);
-			Assert.Contains(dummy, allowedAlready);
-		}
-
-		[Fact]
-		public void ProcessThings_ExcludedThingDefBlacklist_BlocksInsectJellyWhileAllowingOtherFoods()
+		public void ProcessPendingQueue_ExcludedThingDefBlacklist_BlocksInsectJellyWhileAllowingOtherFoods()
 		{
 			var (_, _, _, _, foodRaw) = CreateCategoryTree();
 			var jellyDef = new ThingDef { defName = "InsectJelly", label = "insect jelly", thingCategories = new List<ThingCategoryDef> { foodRaw } };
@@ -257,26 +227,27 @@ namespace AllowEverything.Tests
 
 			var jelly = new FakeThing { Def = jellyDef, Spawned = true, Forbidden = true };
 			var berries = new FakeThing { Def = berriesDef, Spawned = true, Forbidden = true };
+			var pending = new List<PendingThing<FakeThing>>
+			{
+				new PendingThing<FakeThing>(jelly, 100),
+				new PendingThing<FakeThing>(berries, 100)
+			};
+			var pendingSet = new HashSet<FakeThing> { jelly, berries };
 			var allowedAlready = new HashSet<FakeThing>();
 			var notifiedAlready = new HashSet<FakeThing>();
 			var allowCats = new HashSet<string> { "Foods" };
-			var notifyCats = new HashSet<string> { "Foods" };
 			var excluded = new HashSet<string> { "InsectJelly" };
 			int notifyCalls = 0;
 
-			AllowEverythingMapComponent.ProcessThings(
-				items: new[] { jelly, berries },
-				allowedAlready: allowedAlready,
-				notifiedAlready: notifiedAlready,
-				allowByCategory: allowCats,
-				notifyByCategory: notifyCats,
-				shouldPrune: t => !t.Spawned,
-				shouldConsider: t => t.Forbidden,
-				getDef: t => t.Def,
-				allowAction: t => t.Forbidden = false,
-				notifyAction: _ => notifyCalls++,
-				excludedThingDefs: excluded
-			);
+			AllowEverythingMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, notifiedAlready, 100,
+				true, true, false,
+				t => false, t => false,
+				t => t.Forbidden,
+				t => !AllowEverythingMapComponent.IsExcludedThingDef(t.Def, excluded) && AllowEverythingMapComponent.IsCategorySet(t.Def, allowCats),
+				t => !AllowEverythingMapComponent.IsExcludedThingDef(t.Def, excluded) && AllowEverythingMapComponent.IsCategorySet(t.Def, allowCats),
+				t => t.Forbidden = false,
+				_ => notifyCalls++);
 
 			Assert.True(jelly.Forbidden);
 			Assert.False(berries.Forbidden);
@@ -302,105 +273,36 @@ namespace AllowEverything.Tests
 		}
 
 		[Fact]
-		public void ProcessBlueprints_AllowsForbiddenPlayerBlueprintsOnceAndRespectsToggle()
+		public void ProcessPendingQueue_Blueprints_AllowsForbiddenPlayerBlueprintsWhenEnabled()
 		{
-			var wallBp = new FakeThing { Spawned = true, Forbidden = true };
+			var wallBp = new FakeThing { Spawned = true, Forbidden = true, IsBlueprint = true };
+			var pending = new List<PendingThing<FakeThing>> { new PendingThing<FakeThing>(wallBp, 100) };
+			var pendingSet = new HashSet<FakeThing> { wallBp };
 			var allowedAlready = new HashSet<FakeThing>();
+			var notifiedAlready = new HashSet<FakeThing>();
 			int calls = 0;
 
-			// Disabled by default -> does nothing
-			AllowEverythingMapComponent.ProcessBlueprints(
-				new[] { wallBp }, allowedAlready, allowBlueprints: false,
-				bp => bp.Forbidden, bp => { bp.Forbidden = false; calls++; });
+			// Disabled by default -> skipped
+			AllowEverythingMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, notifiedAlready, 100,
+				true, false, allowBlueprints: false,
+				t => t.IsBlueprint, t => t.Forbidden,
+				t => false, _ => false, _ => false,
+				bp => { bp.Forbidden = false; calls++; }, _ => { });
 			Assert.True(wallBp.Forbidden);
 			Assert.Equal(0, calls);
 
-			// Enabled -> allows forbidden rebuild blueprint once
-			AllowEverythingMapComponent.ProcessBlueprints(
-				new[] { wallBp }, allowedAlready, allowBlueprints: true,
-				bp => bp.Forbidden, bp => { bp.Forbidden = false; calls++; });
+			// Enabled -> allowed once
+			pending.Add(new PendingThing<FakeThing>(wallBp, 200));
+			pendingSet.Add(wallBp);
+			AllowEverythingMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, notifiedAlready, 200,
+				true, false, allowBlueprints: true,
+				t => t.IsBlueprint, t => t.Forbidden,
+				t => false, _ => false, _ => false,
+				bp => { bp.Forbidden = false; calls++; }, _ => { });
 			Assert.False(wallBp.Forbidden);
 			Assert.Equal(1, calls);
-
-			// Player manually forbids blueprint again -> stays forbidden
-			wallBp.Forbidden = true;
-			AllowEverythingMapComponent.ProcessBlueprints(
-				new[] { wallBp }, allowedAlready, allowBlueprints: true,
-				bp => bp.Forbidden, bp => { bp.Forbidden = false; calls++; });
-			Assert.True(wallBp.Forbidden);
-			Assert.Equal(1, calls);
-		}
-
-		[Fact]
-		public void ProcessThings_PreviouslyAllowedItemManuallyForbidden_RespectedOnFirstClickWithoutBreakingDroppedWeapons()
-		{
-			var (_, _, weaponsMelee, _, foodRaw) = CreateCategoryTree();
-			var medsDef = new ThingDef { defName = "MedicineUltratech", thingCategories = new List<ThingCategoryDef> { foodRaw } };
-			var swordDef = new ThingDef { defName = "MeleeWeapon_MonoSword", thingCategories = new List<ThingCategoryDef> { weaponsMelee } };
-
-			var meds = new FakeThing { Def = medsDef, Spawned = true, Forbidden = false };
-			var sword = new FakeThing { Def = swordDef, Spawned = true, Forbidden = true };
-			var allowedAlready = new HashSet<FakeThing>();
-			var notifiedAlready = new HashSet<FakeThing>();
-			var seenAllowed = new HashSet<FakeThing>();
-			var allowCats = new HashSet<string> { "Root" };
-			var notifyCats = new HashSet<string>();
-
-			void RunCycle(params FakeThing[] spawned)
-			{
-				AllowEverythingMapComponent.ProcessThings(
-					items: spawned,
-					allowedAlready: allowedAlready,
-					notifiedAlready: notifiedAlready,
-					allowByCategory: allowCats,
-					notifyByCategory: notifyCats,
-					shouldPrune: t => !t.Spawned || t.Destroyed,
-					shouldConsider: t => t.Forbidden,
-					getDef: t => t.Def,
-					allowAction: t => t.Forbidden = false,
-					notifyAction: _ => { },
-					seenAllowed: seenAllowed,
-					isForbidden: t => t.Forbidden
-				);
-			}
-
-			// Cycle 1: meds are allowed (recorded in seenAllowed); freshly dropped sword is allowed by mod
-			RunCycle(meds, sword);
-			Assert.Contains(meds, seenAllowed);
-			Assert.False(sword.Forbidden);
-
-			// Player manually forbids meds ONCE; colonist picks up sword (Spawned=false)
-			meds.Forbidden = true;
-			sword.Spawned = false;
-
-			// Cycle 2: meds stay forbidden on the very first click; sword pruned from tracking
-			RunCycle(meds);
-			Assert.True(meds.Forbidden);
-			Assert.Contains(meds, allowedAlready);
-			Assert.DoesNotContain(sword, allowedAlready);
-			Assert.DoesNotContain(sword, seenAllowed);
-
-			// Colonist drops sword again forbidden -> sword IS auto-allowed, meds STAY forbidden!
-			sword.Spawned = true;
-			sword.Forbidden = true;
-			RunCycle(meds, sword);
-			Assert.True(meds.Forbidden);
-			Assert.False(sword.Forbidden);
-		}
-
-		[Fact]
-		public void AdvanceTick_FiresExactlyEveryDelayTicksAndResets()
-		{
-			int ticks = 0;
-			int triggers = 0;
-			for (int i = 0; i < AllowEverythingMapComponent.k_num_ticks_delay * 4; i++)
-			{
-				if (AllowEverythingMapComponent.AdvanceTick(ref ticks))
-					triggers++;
-			}
-
-			Assert.Equal(4, triggers);
-			Assert.Equal(0, ticks);
 		}
 
 		// ============================================================

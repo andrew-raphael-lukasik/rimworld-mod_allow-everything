@@ -11,6 +11,9 @@ namespace AllowEverything
         public HashSet<string> excludedThingDefs;
         public bool allowBlueprints = false;
         public bool hasInitializedCategories = false;
+        internal int settingsVersion = 0;
+
+        internal void MarkChanged() => settingsVersion++;
 
         public override void ExposeData()
         {
@@ -24,6 +27,7 @@ namespace AllowEverything
             if (!hasInitializedCategories && allowByCategory != null && allowByCategory.Count > 0)
                 hasInitializedCategories = true;
 
+            MarkChanged();
             base.ExposeData();
         }
 

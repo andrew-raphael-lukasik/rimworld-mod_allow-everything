@@ -126,10 +126,12 @@ namespace AllowEverything
                 {
                     foreach (var catDef in rootCategories)
                         SetCategoryAndDescendants(catDef, true, categorySet);
+                    _settings.MarkChanged();
                 }
                 if (Widgets.ButtonText(rightButtonRect, "Select nothing"))
                 {
                     categorySet.Clear();
+                    _settings.MarkChanged();
                 }
             }
             void draw_category(Listing_Standard lst, ThingCategoryDef catDef, string parentPrefix, bool isLast, HashSet<string> categorySet)
@@ -144,7 +146,10 @@ namespace AllowEverything
                 lst.CheckboxLabeled(label, ref tempIsEnabled, catDef.defName);
 
                 if (tempIsEnabled != isEnabled)
+                {
                     SetCategoryAndDescendants(catDef, tempIsEnabled, categorySet);
+                    _settings.MarkChanged();
+                }
 
                 string childPrefix = parentPrefix + (isLast ? "      " : "│   ");
 
@@ -194,6 +199,7 @@ namespace AllowEverything
                         {
                             if (updated) _settings.excludedThingDefs.Add(def.defName);
                             else _settings.excludedThingDefs.Remove(def.defName);
+                            _settings.MarkChanged();
                         }
                     }
                     itemListing.End();
@@ -201,7 +207,10 @@ namespace AllowEverything
                 Widgets.EndScrollView();
 
                 if (listing.ButtonText("Clear all exclusions"))
+                {
                     _settings.excludedThingDefs.Clear();
+                    _settings.MarkChanged();
+                }
             }
             listing.End();
         }
