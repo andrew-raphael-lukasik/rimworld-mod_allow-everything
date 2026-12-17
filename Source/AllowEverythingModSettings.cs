@@ -10,17 +10,19 @@ namespace AllowEverything
         public HashSet<string> allowByCategory, notifyByCategory;
         public HashSet<string> excludedThingDefs;
         public bool allowBlueprints = false;
+        public bool hasInitializedCategories = false;
 
         public override void ExposeData()
         {
-            Validate();
-
+            Scribe_Values.Look(ref hasInitializedCategories, nameof(hasInitializedCategories), defaultValue: false);
             Scribe_Collections.Look(ref allowByCategory, nameof(allowByCategory), LookMode.Value);
             Scribe_Collections.Look(ref notifyByCategory, nameof(notifyByCategory), LookMode.Value);
             Scribe_Collections.Look(ref excludedThingDefs, nameof(excludedThingDefs), LookMode.Value);
             Scribe_Values.Look(ref allowBlueprints, nameof(allowBlueprints), defaultValue: false);
 
-            Validate();
+            // Preserve existing user configs saved before hasInitializedCategories existed
+            if (!hasInitializedCategories && allowByCategory != null && allowByCategory.Count > 0)
+                hasInitializedCategories = true;
 
             base.ExposeData();
         }
@@ -30,21 +32,32 @@ namespace AllowEverything
 
         internal void Validate(IEnumerable<ThingCategoryDef> rootCategories)
         {
-            if (allowByCategory == null)
-            {
-                allowByCategory = new HashSet<string>();
-                if (rootCategories != null)
-                {
-                    foreach (var cat in rootCategories)
-                        AllowEverythingMod.SetCategoryAndDescendants(cat, true, allowByCategory);
-                }
-            }
-
             if (notifyByCategory == null)
                 notifyByCategory = new HashSet<string>();
 
             if (excludedThingDefs == null)
                 excludedThingDefs = new HashSet<string>();
+
+            if (!hasInitializedCategories)
+            {
+                if (rootCategories != null)
+                {
+                    allowByCategory = new HashSet<string>();
+                    foreach (var cat in rootCategories)
+                        AllowEverythingMod.SetCategoryAndDescendants(cat, true, allowByCategory);
+
+                    if (allowByCategory.Count > 0)
+                        hasInitializedCategories = true;
+                }
+                else if (allowByCategory == null)
+                {
+                    allowByCategory = new HashSet<string>();
+                }
+            }
+            else if (allowByCategory == null)
+            {
+                allowByCategory = new HashSet<string>();
+            }
         }
 
     }

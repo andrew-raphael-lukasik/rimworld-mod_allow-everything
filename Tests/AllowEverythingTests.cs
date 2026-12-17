@@ -427,6 +427,49 @@ namespace AllowEverything.Tests
 			s.allowByCategory.Remove(foods.defName);
 			s.Validate(root.childCategories);
 			Assert.DoesNotContain(foods.defName, s.allowByCategory);
+
+			// User clicks "Select nothing" -> stays empty because hasInitializedCategories is already true
+			s.allowByCategory.Clear();
+			s.Validate(root.childCategories);
+			Assert.Empty(s.allowByCategory);
+		}
+
+		[Fact]
+		public void Settings_EarlyLoadBeforeDefsExist_PopulatesAllCategoriesOnceRootIsLoaded()
+		{
+			EnsurePrefsInitialized();
+			var (root, weapons, weaponsMelee, foods, foodRaw) = CreateCategoryTree();
+
+			string tmpFile = Path.Combine(Path.GetTempPath(), $"ae_early_load_{Guid.NewGuid():N}.xml");
+			try
+			{
+				// Simulate fresh install or empty saved config loaded during Mod constructor BEFORE XML Defs exist (Root == null)
+				ThingCategoryDefOf.Root = null;
+				File.WriteAllText(tmpFile, "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModSettings><allowByCategory /></ModSettings>");
+
+				var loaded = new AllowEverythingModSettings();
+				Scribe.loader.InitLoading(tmpFile);
+				loaded.ExposeData();
+				Scribe.loader.FinalizeLoading();
+
+				// Even if Validate() is called while Root is still null, it must not lock in an empty set
+				loaded.Validate();
+				Assert.False(loaded.hasInitializedCategories);
+
+				// Once RimWorld finishes loading XML Defs, Validate() populates all categories!
+				ThingCategoryDefOf.Root = root;
+				loaded.Validate();
+
+				Assert.True(loaded.hasInitializedCategories);
+				Assert.Contains(weapons.defName, loaded.allowByCategory);
+				Assert.Contains(weaponsMelee.defName, loaded.allowByCategory);
+				Assert.Contains(foods.defName, loaded.allowByCategory);
+				Assert.Contains(foodRaw.defName, loaded.allowByCategory);
+			}
+			finally
+			{
+				if (File.Exists(tmpFile)) File.Delete(tmpFile);
+			}
 		}
 
 		[Fact]
@@ -463,6 +506,7 @@ namespace AllowEverything.Tests
 				Scribe.loader.InitLoading(tmpFile);
 				emptyLoaded.ExposeData();
 				Scribe.loader.FinalizeLoading();
+				emptyLoaded.Validate();
 
 				Assert.NotNull(emptyLoaded.allowByCategory);
 				Assert.NotNull(emptyLoaded.notifyByCategory);
