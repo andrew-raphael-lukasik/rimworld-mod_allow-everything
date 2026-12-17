@@ -1,2 +1,4 @@
 changelog:
-- fixes: categories starting empty (0/N) on fresh installs or upgrades when settings loaded before XML defs
+- performance: switched from periodic full-map scans to native RimWorld Map.events + per-ThingDef category cache (~0 ms in idle ticks, removed full-map _seenAllowed tracking)
+- newly spawned items, dropped weapons, truffles, and blueprints are now allowed within ~0.5s instead of waiting ~20s
+- manual forbidding now persists cleanly across save/load on the first click without Harmony
